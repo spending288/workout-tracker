@@ -3,6 +3,7 @@ package com.example
 import com.example.data.model.ActiveExercise
 import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
+import com.example.data.model.RestSound
 import com.example.data.model.WorkoutSet
 import com.example.domain.NextSetHint
 import com.example.domain.RepDayRules
@@ -211,6 +212,8 @@ class RestTimerRulesTest {
         // Screen-on during workouts is now on by default when the saved settings don't say otherwise.
         assertTrue(parsed.keepScreenOnDuringWorkout)
         assertFalse(parsed.screenOnPromptShown)
+        assertEquals(RestSound.CHIME, parsed.restSound)
+        assertNull(parsed.customRestSoundUri)
     }
 
     @Test
@@ -345,5 +348,80 @@ class RestTimerRulesTest {
         assertTrue("Expected peak near $expectedPeak, was $peak", abs(peak - expectedPeak) <= 10)
         // Smooth end fade avoids click on stop
         assertTrue("Expected final sample near zero, was ${pcm.last()}", abs(pcm.last().toInt()) < 50)
+    }
+
+    @Test
+    fun countdownBeepTimes_schedulesThreeBeepsSkipsPastSkipsShortRestsAndShiftsOnExtend() {
+        val now = 1_000_000L
+        val normalEnd = now + 90_000L
+
+        // Normal 90 s rest schedules beeps at end-3000, end-2000, end-1000
+        assertEquals(
+            listOf(normalEnd - 3_000L, normalEnd - 2_000L, normalEnd - 1_000L),
+            RestTimerRules.countdownBeepTimes(endTimeMs = normalEnd, nowMs = now, totalDurationSec = 90)
+        )
+
+        // Beeps already in the past are skipped
+        assertEquals(
+            listOf(normalEnd - 2_000L, normalEnd - 1_000L),
+            RestTimerRules.countdownBeepTimes(endTimeMs = normalEnd, nowMs = normalEnd - 2_500L, totalDurationSec = 90)
+        )
+        assertEquals(
+            listOf(normalEnd - 1_000L),
+            RestTimerRules.countdownBeepTimes(endTimeMs = normalEnd, nowMs = normalEnd - 1_500L, totalDurationSec = 90)
+        )
+        assertEquals(
+            emptyList<Long>(),
+            RestTimerRules.countdownBeepTimes(endTimeMs = normalEnd, nowMs = normalEnd - 500L, totalDurationSec = 90)
+        )
+
+        // A rest shorter than 3 seconds (e.g. 2 s) gives no countdown beeps — only the final tone
+        assertEquals(
+            emptyList<Long>(),
+            RestTimerRules.countdownBeepTimes(endTimeMs = now + 2_000L, nowMs = now, totalDurationSec = 2)
+        )
+
+        // +30s shifts all three beeps to the new end time
+        val extendNow = normalEnd - 2_500L
+        val adjusted = RestTimerRules.adjustRestEndTime(
+            currentEndTimeMs = normalEnd,
+            currentTotalDurationSec = 90,
+            completed = false,
+            deltaSeconds = 30,
+            nowMs = extendNow
+        )
+        val shiftedEnd = adjusted.endTimeMs!!
+        assertEquals(normalEnd + 30_000L, shiftedEnd)
+        assertEquals(
+            listOf(shiftedEnd - 3_000L, shiftedEnd - 2_000L, shiftedEnd - 1_000L),
+            RestTimerRules.countdownBeepTimes(
+                endTimeMs = shiftedEnd,
+                nowMs = extendNow,
+                totalDurationSec = adjusted.totalDurationSec
+            )
+        )
+    }
+
+    @Test
+    fun synthesizeCountdownWaveforms_matchChimeLoudnessAndExpectedDurations() {
+        val sr = RestTimerRules.CHIME_SAMPLE_RATE
+        val expectedPeak = (0.80 * Short.MAX_VALUE).toInt()
+
+        val beep = RestTimerRules.synthesizeCountdownBeepPcm(sr)
+        assertEquals((sr * 0.12).toInt(), beep.size)
+        val beepPeak = beep.maxOf { abs(it.toInt()) }
+        assertTrue("Expected beep peak near $expectedPeak, was $beepPeak", abs(beepPeak - expectedPeak) <= 10)
+        assertTrue("Expected beep end near zero, was ${beep.last()}", abs(beep.last().toInt()) < 50)
+
+        val finalTone = RestTimerRules.synthesizeCountdownFinalTonePcm(sr)
+        assertEquals((sr * 0.50).toInt(), finalTone.size)
+        val finalPeak = finalTone.maxOf { abs(it.toInt()) }
+        assertTrue("Expected final tone peak near $expectedPeak, was $finalPeak", abs(finalPeak - expectedPeak) <= 10)
+        assertTrue("Expected final tone end near zero, was ${finalTone.last()}", abs(finalTone.last().toInt()) < 50)
+
+        val preview = RestTimerRules.synthesizeCountdownPreviewPcm(sr)
+        assertEquals(3 * sr + finalTone.size, preview.size)
+        val previewPeak = preview.maxOf { abs(it.toInt()) }
+        assertTrue("Expected preview peak near $expectedPeak, was $previewPeak", abs(previewPeak - expectedPeak) <= 10)
     }
 }

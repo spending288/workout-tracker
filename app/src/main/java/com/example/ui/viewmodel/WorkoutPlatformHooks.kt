@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.data.model.RestSound
 import com.example.service.WorkoutForegroundService
 import com.example.ui.util.FeedbackUtils
 
@@ -16,7 +17,11 @@ import com.example.ui.util.FeedbackUtils
 interface WorkoutPlatformHooks {
     fun triggerLightTick()
     fun triggerRestCompleteVibration()
-    suspend fun playRestCompleteChime(): String
+    suspend fun playRestCompleteSound(
+        restSound: RestSound,
+        customSoundUri: String? = null,
+        isTestPreview: Boolean = false
+    ): String
     fun startOrSyncWorkoutService()
     fun stopWorkoutService()
     fun cancelRestDoneNotification()
@@ -42,8 +47,16 @@ class AndroidWorkoutPlatformHooks(
         FeedbackUtils.triggerRestCompleteVibration(application)
     }
 
-    override suspend fun playRestCompleteChime(): String =
-        FeedbackUtils.playRestCompleteChime(application)
+    override suspend fun playRestCompleteSound(
+        restSound: RestSound,
+        customSoundUri: String?,
+        isTestPreview: Boolean
+    ): String = FeedbackUtils.playRestCompleteSound(
+        context = application,
+        restSound = restSound,
+        customSoundUri = customSoundUri,
+        isTestPreview = isTestPreview
+    )
 
     override fun startOrSyncWorkoutService() {
         WorkoutForegroundService.startOrSync(application)

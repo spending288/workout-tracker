@@ -25,6 +25,7 @@ import com.example.data.local.RestClaimStatus
 import com.example.data.local.RestTimerSnapshot
 import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
+import com.example.data.model.RestSound
 import com.example.domain.RestCompletionOutcome
 import com.example.domain.RestTimerRules
 import com.example.ui.util.FeedbackUtils
@@ -46,6 +47,7 @@ class WorkoutForegroundService : Service() {
 
     private var observerJob: Job? = null
     private var countdownJob: Job? = null
+    private var countdownBeepsJob: Job? = null
     private var alertJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var alertWakeLock: PowerManager.WakeLock? = null
@@ -54,6 +56,7 @@ class WorkoutForegroundService : Service() {
     private var latestRest: RestTimerSnapshot = RestTimerSnapshot()
     private var latestSettings: AppSettings = AppSettings()
     private var activeScheduledEndTimeMs: Long? = null
+    private var activeScheduledBeepsEndTimeMs: Long? = null
 
     // Lifecycle guard: the service can start a moment before the new workout is written to
     // DataStore, so an early empty read must not stop it. See RestTimerRules.shouldStopWorkoutService.
@@ -94,6 +97,7 @@ class WorkoutForegroundService : Service() {
                     releaseWakeLock()
                     countdownJob?.cancel()
                     countdownJob = null
+                    cancelCountdownBeeps()
                     activeScheduledEndTimeMs = null
                     dataStore.saveRestTimer(RestTimerSnapshot())
                 }
@@ -112,6 +116,7 @@ class WorkoutForegroundService : Service() {
         releaseAlertWakeLock()
         cancelRestDoneNotification()
         countdownJob?.cancel()
+        cancelCountdownBeeps()
         alertJob?.cancel()
         startupCheckJob?.cancel()
         observerJob?.cancel()
@@ -163,13 +168,19 @@ class WorkoutForegroundService : Service() {
                     return@collect
                 }
 
-                syncCountdownAndWakeLock(rest)
+                syncCountdownAndWakeLock(rest, settings)
                 updateOngoingNotification(workout, rest)
             }
         }
     }
 
-    private fun syncCountdownAndWakeLock(rest: RestTimerSnapshot) {
+    private fun cancelCountdownBeeps() {
+        countdownBeepsJob?.cancel()
+        countdownBeepsJob = null
+        activeScheduledBeepsEndTimeMs = null
+    }
+
+    private fun syncCountdownAndWakeLock(rest: RestTimerSnapshot, settings: AppSettings) {
         val now = System.currentTimeMillis()
         val endMs = rest.endTimeMs
         val outcome = RestTimerRules.evaluateRestTimer(
@@ -198,11 +209,40 @@ class WorkoutForegroundService : Service() {
                         handleRestTimerReachedZero(targetEndMs)
                     }
                 }
+                if (settings.soundEnabled && settings.restSound == RestSound.COUNTDOWN) {
+                    if (activeScheduledBeepsEndTimeMs != targetEndMs || countdownBeepsJob?.isActive != true) {
+                        cancelCountdownBeeps()
+                        activeScheduledBeepsEndTimeMs = targetEndMs
+                        val beepTimes = RestTimerRules.countdownBeepTimes(
+                            endTimeMs = targetEndMs,
+                            nowMs = now,
+                            totalDurationSec = rest.totalDurationSec
+                        )
+                        if (beepTimes.isNotEmpty()) {
+                            countdownBeepsJob = serviceScope.launch {
+                                for (beepAtMs in beepTimes) {
+                                    waitUntilTimestamp(beepAtMs)
+                                    if (!latestSettings.soundEnabled ||
+                                        latestSettings.restSound != RestSound.COUNTDOWN ||
+                                        latestRest.completed ||
+                                        latestRest.endTimeMs != targetEndMs
+                                    ) {
+                                        break
+                                    }
+                                    FeedbackUtils.playCountdownBeep(applicationContext)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    cancelCountdownBeeps()
+                }
             }
             RestCompletionOutcome.COMPLETE_WITH_ALERT,
             RestCompletionOutcome.COMPLETE_SILENT_STALE -> {
                 countdownJob?.cancel()
                 countdownJob = null
+                cancelCountdownBeeps()
                 activeScheduledEndTimeMs = null
                 if (!rest.completed && endMs != null) {
                     serviceScope.launch {
@@ -215,6 +255,7 @@ class WorkoutForegroundService : Service() {
             RestCompletionOutcome.INACTIVE -> {
                 countdownJob?.cancel()
                 countdownJob = null
+                cancelCountdownBeeps()
                 activeScheduledEndTimeMs = null
                 cancelRestDoneNotification()
                 releaseWakeLock()
@@ -257,7 +298,12 @@ class WorkoutForegroundService : Service() {
     // countdownJob would therefore cancel itself at the next suspension point (reading settings
     // or playing the chime). alertJob is never cancelled by syncCountdownAndWakeLock — only in onDestroy.
     private fun launchRestCompleteAlert() {
-        acquireAlertWakeLock(RestTimerRules.ALERT_WAKE_LOCK_TIMEOUT_MS)
+        val wakeMs = if (latestSettings.restSound == RestSound.CUSTOM) {
+            6_000L
+        } else {
+            RestTimerRules.ALERT_WAKE_LOCK_TIMEOUT_MS
+        }
+        acquireAlertWakeLock(wakeMs)
         alertJob = serviceScope.launch {
             try {
                 val settings = dataStore.settingsFlow.first()
@@ -265,7 +311,12 @@ class WorkoutForegroundService : Service() {
                     FeedbackUtils.triggerRestCompleteVibration(applicationContext)
                 }
                 if (settings.soundEnabled) {
-                    FeedbackUtils.playRestCompleteChime(applicationContext)
+                    FeedbackUtils.playRestCompleteSound(
+                        context = applicationContext,
+                        restSound = settings.restSound,
+                        customSoundUri = settings.customRestSoundUri,
+                        isTestPreview = false
+                    )
                 }
             } finally {
                 releaseAlertWakeLock()
@@ -330,6 +381,7 @@ class WorkoutForegroundService : Service() {
     private fun stopWorkoutService() {
         countdownJob?.cancel()
         countdownJob = null
+        cancelCountdownBeeps()
         activeScheduledEndTimeMs = null
         releaseWakeLock()
         cancelRestDoneNotification()

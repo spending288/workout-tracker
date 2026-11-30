@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Upload
@@ -86,12 +87,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppSettings
 import com.example.data.model.CustomPalette
 import com.example.data.model.EffortScale
+import com.example.data.model.RestSound
 import com.example.data.model.ThemeMode
 import com.example.data.model.WeightUnit
 import com.example.domain.AutoBackupRules
@@ -137,6 +140,7 @@ fun SettingsSheet(
     onSetAutoBackupEnabled: (Boolean) -> Unit = {},
     onBackupNow: () -> Unit = {},
     onPlayTestSound: () -> Unit = {},
+    onChooseCustomRestSound: () -> Unit = {},
     toastMessage: String? = null
 ) {
     val colors = LocalRepDayColors.current
@@ -604,7 +608,7 @@ fun SettingsSheet(
                     )
                 }
 
-                // Rest Complete Chime
+                // Rest Complete Sound
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surfaceAlt,
@@ -623,9 +627,16 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Rest Complete Chime", style = MaterialTheme.typography.titleSmall, color = colors.text)
+                                Text("Rest Complete Sound", style = MaterialTheme.typography.titleSmall, color = colors.text)
+                                val soundSubtitle = when {
+                                    !settings.soundEnabled -> "Muted · Silent countdown"
+                                    settings.restSound == RestSound.CHIME -> "On · Three-tone chime at 0:00"
+                                    settings.restSound == RestSound.COUNTDOWN -> "On · 3-2-1 beeps and final tone at 0:00"
+                                    !settings.customRestSoundName.isNullOrBlank() -> "On · ${settings.customRestSoundName}"
+                                    else -> "On · Choose your own sound file below"
+                                }
                                 Text(
-                                    text = if (settings.soundEnabled) "On · Three-tone chime at 0:00" else "Muted · Silent countdown",
+                                    text = soundSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.textSecondary
                                 )
@@ -640,6 +651,86 @@ fun SettingsSheet(
                                 modifier = Modifier.testTag("setting_rest_chime_switch")
                             )
                         }
+
+                        // Sound style selector: Chime / Countdown / Your own sound
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surface)
+                                .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            RestSound.entries.forEach { option ->
+                                val selected = settings.restSound == option
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (selected) colors.accent else Color.Transparent)
+                                        .clickable {
+                                            onUpdateSettings(settings.copy(restSound = option))
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                        .testTag("setting_rest_sound_${option.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            lineHeight = 14.sp
+                                        ),
+                                        color = if (selected) colors.accentFg else colors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = settings.restSound == RestSound.CUSTOM) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = settings.customRestSoundName?.let { "File: $it" }
+                                        ?: "No sound file chosen yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (settings.customRestSoundName != null) colors.text else colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = onChooseCustomRestSound,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, colors.accent),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("setting_choose_custom_sound_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (settings.customRestSoundUri != null) "Change" else "Choose sound",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.text
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = onPlayTestSound,
                             shape = CircleShape,

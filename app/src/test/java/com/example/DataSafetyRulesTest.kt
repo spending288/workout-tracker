@@ -13,6 +13,7 @@ import com.example.data.model.CompletedWorkout
 import com.example.data.model.LoadType
 import com.example.data.model.PlanBlock
 import com.example.data.model.PlanWorkoutSlot
+import com.example.data.model.RestSound
 import com.example.data.model.Routine
 import com.example.data.model.RoutineExercise
 import com.example.data.model.SetTag
@@ -715,7 +716,11 @@ class DataSafetyRulesTest {
     private class NoOpPlatformHooks : WorkoutPlatformHooks {
         override fun triggerLightTick() = Unit
         override fun triggerRestCompleteVibration() = Unit
-        override suspend fun playRestCompleteChime(): String = "played: test"
+        override suspend fun playRestCompleteSound(
+            restSound: RestSound,
+            customSoundUri: String?,
+            isTestPreview: Boolean
+        ): String = "played: test"
         override fun startOrSyncWorkoutService() = Unit
         override fun stopWorkoutService() = Unit
         override fun cancelRestDoneNotification() = Unit

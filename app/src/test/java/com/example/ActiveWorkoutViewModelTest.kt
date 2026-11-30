@@ -11,6 +11,7 @@ import com.example.data.model.CompletedExercise
 import com.example.data.model.CompletedSet
 import com.example.data.model.CompletedWorkout
 import com.example.data.model.PlannedSet
+import com.example.data.model.RestSound
 import com.example.data.model.Routine
 import com.example.data.model.RoutineExercise
 import com.example.data.model.TrainingPlan
@@ -623,7 +624,7 @@ class ActiveWorkoutViewModelTest {
     }
 
     @Test
-    fun playTestRestChime_showsPlaybackResultInToast() = runTest {
+    fun playTestRestChime_showsPlaybackResultInToastAndUsesSelectedSound() = runTest {
         val repo = FakeRepDayDataSource()
         val platform = FakeWorkoutPlatformHooks().apply {
             chimeResult = "played: focus granted, playState=PLAYING, 50400/50400 samples"
@@ -632,13 +633,35 @@ class ActiveWorkoutViewModelTest {
         val collectJob = launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
+        // Default selection: CHIME
         vm.playTestRestChime()
         runCurrent()
-
+        assertEquals(RestSound.CHIME, platform.lastPlayedSound)
+        assertEquals(true, platform.lastPlayedPreview)
         assertEquals(
             "played: focus granted, playState=PLAYING, 50400/50400 samples",
             vm.uiState.value.toastMessage
         )
+
+        // Switching to COUNTDOWN plays COUNTDOWN preview
+        vm.updateSettings(vm.uiState.value.settings.copy(restSound = RestSound.COUNTDOWN))
+        runCurrent()
+        vm.playTestRestChime()
+        runCurrent()
+        assertEquals(RestSound.COUNTDOWN, platform.lastPlayedSound)
+        assertEquals(true, platform.lastPlayedPreview)
+
+        // Choosing a custom sound selects CUSTOM and plays that URI on test
+        vm.onCustomRestSoundChosen("file:///custom.mp3", "bell.mp3")
+        runCurrent()
+        assertEquals(RestSound.CUSTOM, vm.uiState.value.settings.restSound)
+        assertEquals("bell.mp3", vm.uiState.value.settings.customRestSoundName)
+        vm.playTestRestChime()
+        runCurrent()
+        assertEquals(RestSound.CUSTOM, platform.lastPlayedSound)
+        assertEquals("file:///custom.mp3", platform.lastPlayedCustomUri)
+        assertEquals(true, platform.lastPlayedPreview)
+
         collectJob.cancel()
         vm.viewModelScope.cancel()
     }
@@ -648,10 +671,22 @@ class ActiveWorkoutViewModelTest {
         var serviceStartCount = 0
         var serviceStopCount = 0
         var chimeResult: String = "played: test"
+        var lastPlayedSound: RestSound? = null
+        var lastPlayedCustomUri: String? = null
+        var lastPlayedPreview: Boolean? = null
 
         override fun triggerLightTick() = Unit
         override fun triggerRestCompleteVibration() = Unit
-        override suspend fun playRestCompleteChime(): String = chimeResult
+        override suspend fun playRestCompleteSound(
+            restSound: RestSound,
+            customSoundUri: String?,
+            isTestPreview: Boolean
+        ): String {
+            lastPlayedSound = restSound
+            lastPlayedCustomUri = customSoundUri
+            lastPlayedPreview = isTestPreview
+            return chimeResult
+        }
         override fun startOrSyncWorkoutService() { serviceStartCount += 1 }
         override fun stopWorkoutService() { serviceStopCount += 1 }
         override fun cancelRestDoneNotification() = Unit

@@ -78,6 +78,13 @@ enum class SortDirection {
     DESC
 }
 
+@JsonClass(generateAdapter = false)
+enum class RestSound(val label: String) {
+    CHIME("Chime"),
+    COUNTDOWN("Countdown"),
+    CUSTOM("Your own sound")
+}
+
 @JsonClass(generateAdapter = true)
 data class PlannedSet(
     val id: String,
@@ -266,6 +273,9 @@ data class AppSettings(
     val unit: WeightUnit = WeightUnit.LB,
     val defaultRestSeconds: Int = 90,
     val soundEnabled: Boolean = true,
+    val restSound: RestSound = RestSound.CHIME,
+    val customRestSoundUri: String? = null,
+    val customRestSoundName: String? = null,
     val vibrateOnRestEnd: Boolean = true,
     // On by default for new installs. Existing users who had it off are asked once (screenOnPromptShown).
     val keepScreenOnDuringWorkout: Boolean = true,

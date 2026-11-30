@@ -295,4 +295,111 @@ object RestTimerRules {
                 .toShort()
         }
     }
+
+    /**
+     * Returns the wall-clock timestamps (ms) for the 3-2-1 countdown beeps before [endTimeMs].
+     *
+     * - A rest shorter than 3 seconds ([totalDurationSec] < 3) plays only the final 0:00 tone.
+     * - Normal rests schedule beeps at `endTimeMs - 3000`, `endTimeMs - 2000`, `endTimeMs - 1000`.
+     * - Any beep timestamp already in the past (`<= nowMs`) is skipped.
+     */
+    fun countdownBeepTimes(
+        endTimeMs: Long,
+        nowMs: Long,
+        totalDurationSec: Int = Int.MAX_VALUE
+    ): List<Long> {
+        if (totalDurationSec < 3 || endTimeMs <= nowMs) return emptyList()
+        return listOf(
+            endTimeMs - 3_000L,
+            endTimeMs - 2_000L,
+            endTimeMs - 1_000L
+        ).filter { it > nowMs }
+    }
+
+    /**
+     * Synthesizes a crisp ~120 ms countdown beep (A5, 880 Hz + light 2nd harmonic) normalized to
+     * 0.80 of full scale — the same loudness as [synthesizeRestChimePcm].
+     */
+    fun synthesizeCountdownBeepPcm(sampleRate: Int = CHIME_SAMPLE_RATE): ShortArray {
+        val durationSec = 0.12
+        val numSamples = (sampleRate * durationSec).roundToInt()
+        val mix = DoubleArray(numSamples)
+        val freqHz = 880.0
+        val attackSec = 0.005
+        val endFadeSec = 0.020
+
+        var peakAbs = 0.0
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / sampleRate
+            val attack = if (t < attackSec) t / attackSec else 1.0
+            val remaining = durationSec - t
+            val release = if (remaining < endFadeSec) (remaining / endFadeSec).coerceIn(0.0, 1.0) else 1.0
+            val tone = sin(2.0 * PI * freqHz * t) + 0.15 * sin(2.0 * PI * (2.0 * freqHz) * t)
+            val sample = attack * release * tone
+            mix[i] = sample
+            val a = abs(sample)
+            if (a > peakAbs) peakAbs = a
+        }
+
+        val targetPeak = 0.80 * Short.MAX_VALUE
+        val scale = if (peakAbs > 0.0) targetPeak / peakAbs else 0.0
+        return ShortArray(numSamples) { idx ->
+            (mix[idx] * scale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    /**
+     * Synthesizes a ~500 ms higher final countdown tone (E6, 1318.51 Hz + light 2nd harmonic)
+     * normalized to 0.80 of full scale — the same loudness as [synthesizeRestChimePcm].
+     */
+    fun synthesizeCountdownFinalTonePcm(sampleRate: Int = CHIME_SAMPLE_RATE): ShortArray {
+        val durationSec = 0.50
+        val numSamples = (sampleRate * durationSec).roundToInt()
+        val mix = DoubleArray(numSamples)
+        val freqHz = 1318.51
+        val attackSec = 0.006
+        val decayTauSec = 0.35
+        val endFadeSec = 0.025
+
+        var peakAbs = 0.0
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / sampleRate
+            val attack = if (t < attackSec) t / attackSec else 1.0
+            val decay = exp(-t / decayTauSec)
+            val remaining = durationSec - t
+            val release = if (remaining < endFadeSec) (remaining / endFadeSec).coerceIn(0.0, 1.0) else 1.0
+            val tone = sin(2.0 * PI * freqHz * t) + 0.15 * sin(2.0 * PI * (2.0 * freqHz) * t)
+            val sample = attack * decay * release * tone
+            mix[i] = sample
+            val a = abs(sample)
+            if (a > peakAbs) peakAbs = a
+        }
+
+        val targetPeak = 0.80 * Short.MAX_VALUE
+        val scale = if (peakAbs > 0.0) targetPeak / peakAbs else 0.0
+        return ShortArray(numSamples) { idx ->
+            (mix[idx] * scale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    /**
+     * Composes the full 3-2-1-GO countdown preview (three 120 ms beeps at 0 s, 1 s, 2 s followed
+     * by the 500 ms final tone at 3 s) for the Settings "Play test sound" button.
+     */
+    fun synthesizeCountdownPreviewPcm(sampleRate: Int = CHIME_SAMPLE_RATE): ShortArray {
+        val beep = synthesizeCountdownBeepPcm(sampleRate)
+        val finalTone = synthesizeCountdownFinalTonePcm(sampleRate)
+        val totalSamples = 3 * sampleRate + finalTone.size
+        val out = ShortArray(totalSamples)
+        for (step in 0 until 3) {
+            val offset = step * sampleRate
+            beep.copyInto(out, destinationOffset = offset)
+        }
+        finalTone.copyInto(out, destinationOffset = 3 * sampleRate)
+        return out
+    }
 }
