@@ -539,7 +539,9 @@ fun RepDayApp(
                     },
                     onChooseAutoBackupFolder = { autoBackupFolderLauncher.launch(null) },
                     onSetAutoBackupEnabled = viewModel::setAutoBackupEnabled,
-                    onBackupNow = viewModel::backUpNow
+                    onBackupNow = viewModel::backUpNow,
+                    onPlayTestSound = viewModel::playTestRestChime,
+                    toastMessage = state.toastMessage
                 )
             }
 

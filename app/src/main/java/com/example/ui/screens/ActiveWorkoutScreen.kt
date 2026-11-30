@@ -1476,13 +1476,10 @@ private fun ActiveExerciseCard(
                                 )
 
                                 // 4. Reps Input
-                                val repsPlaceholder = when {
-                                    prevSet != null -> prevSet.reps.toString()
-                                    !set.targetRepRange.isNullOrBlank() -> {
-                                        RepDayRules.parseRepBounds(set.targetRepRange)?.first?.toString() ?: "Reps"
-                                    }
-                                    else -> "Reps"
-                                }
+                                val repsPlaceholder = RepDayRules.repsPlaceholder(
+                                    prevReps = prevSet?.reps,
+                                    targetRepRange = set.targetRepRange
+                                )
                                 CompactNumericCell(
                                     value = set.reps,
                                     placeholder = repsPlaceholder,
@@ -1715,10 +1712,16 @@ private fun CompactNumericCell(
         contentAlignment = Alignment.Center
     ) {
         if (value.isEmpty()) {
+            val placeholderSize = when {
+                placeholder.length >= 5 -> 12.sp
+                placeholder.length == 4 -> 13.sp
+                else -> 14.sp
+            }
             Text(
                 text = placeholder,
-                style = MonoTabularStyle.copy(fontSize = 14.sp, color = placeholderColor),
+                style = MonoTabularStyle.copy(fontSize = placeholderSize, color = placeholderColor),
                 textAlign = TextAlign.Center,
+                softWrap = false,
                 maxLines = 1
             )
         }

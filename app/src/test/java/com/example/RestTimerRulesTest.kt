@@ -5,6 +5,7 @@ import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
 import com.example.data.model.WorkoutSet
 import com.example.domain.NextSetHint
+import com.example.domain.RepDayRules
 import com.example.domain.RestCompletionOutcome
 import com.example.domain.RestTimerRules
 import com.squareup.moshi.Moshi
@@ -14,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class RestTimerRulesTest {
 
@@ -209,5 +211,139 @@ class RestTimerRulesTest {
         // Screen-on during workouts is now on by default when the saved settings don't say otherwise.
         assertTrue(parsed.keepScreenOnDuringWorkout)
         assertFalse(parsed.screenOnPromptShown)
+    }
+
+    @Test
+    fun restChronometerBaseElapsedMs_matchesAppRemainingSecondsAcrossCountdownAndAfterExtend() {
+        fun assertRestBaseMatches(endMs: Long, startWallMs: Long, startElapsedMs: Long) {
+            val baseElapsed = RestTimerRules.restChronometerBaseElapsedMs(
+                endTimeMs = endMs,
+                nowWallMs = startWallMs,
+                nowElapsedMs = startElapsedMs
+            )
+            var deltaMs = 0L
+            val totalSpanMs = endMs - startWallMs
+            while (deltaMs < totalSpanMs) {
+                val curWallMs = startWallMs + deltaMs
+                val curElapsedMs = startElapsedMs + deltaMs
+                val notificationSec = Math.floorDiv(baseElapsed - curElapsedMs, 1000L).toInt()
+                val appSec = RepDayRules.remainingRestSeconds(endMs, curWallMs)
+                assertEquals("Mismatch at remainingMs=${endMs - curWallMs}", appSec, notificationSec)
+                deltaMs += 37L
+            }
+            // At exact endMs: both notification chronometer and app show 0
+            val endElapsedMs = startElapsedMs + totalSpanMs
+            assertEquals(0, Math.floorDiv(baseElapsed - endElapsedMs, 1000L).toInt())
+            assertEquals(0, RepDayRules.remainingRestSeconds(endMs, endMs))
+        }
+
+        val startWallMs = 10_000_000L
+        val startElapsedMs = 450_000L
+        val initialEndMs = startWallMs + 90_000L
+        assertRestBaseMatches(initialEndMs, startWallMs, startElapsedMs)
+
+        // Extend by +30s midway through rest and verify base shifts cleanly and stays aligned
+        val extendWallMs = startWallMs + 45_250L
+        val extendElapsedMs = startElapsedMs + 45_250L
+        val adjusted = RestTimerRules.adjustRestEndTime(
+            currentEndTimeMs = initialEndMs,
+            currentTotalDurationSec = 90,
+            completed = false,
+            deltaSeconds = 30,
+            nowMs = extendWallMs
+        )
+        assertEquals(initialEndMs + 30_000L, adjusted.endTimeMs)
+        assertRestBaseMatches(adjusted.endTimeMs!!, extendWallMs, extendElapsedMs)
+    }
+
+    @Test
+    fun sessionChronometerBaseElapsedMs_matchesAppElapsedSecondsAcrossTwoMinutes() {
+        val startedAtMs = 10_000_000L
+        val postWallMs = startedAtMs + 1_935_420L // 32 min 15.420 s into workout
+        val postElapsedMs = 800_000L
+
+        val baseElapsed = RestTimerRules.sessionChronometerBaseElapsedMs(
+            startedAtMs = startedAtMs,
+            nowWallMs = postWallMs,
+            nowElapsedMs = postElapsedMs
+        )
+        assertEquals(postElapsedMs - 1_935_420L, baseElapsed)
+
+        // Watch two full minutes in 37 ms steps: RemoteViews Chronometer (floor) matches app
+        var deltaMs = 0L
+        while (deltaMs <= 120_000L) {
+            val curWallMs = postWallMs + deltaMs
+            val curElapsedMs = postElapsedMs + deltaMs
+            val notificationSec = Math.floorDiv(curElapsedMs - baseElapsed, 1000L)
+            val appSec = ((curWallMs - startedAtMs) / 1000L).coerceAtLeast(0L)
+            assertEquals("Mismatch at deltaMs=$deltaMs", appSec, notificationSec)
+            deltaMs += 37L
+        }
+
+        // Clock jump before startedAtMs clamps cleanly to 0 elapsed
+        assertEquals(
+            postElapsedMs,
+            RestTimerRules.sessionChronometerBaseElapsedMs(
+                startedAtMs = postWallMs + 5_000L,
+                nowWallMs = postWallMs,
+                nowElapsedMs = postElapsedMs
+            )
+        )
+    }
+
+    @Test
+    fun notificationCountdownWhenMs_matchesAppRemainingSecondsAcrossCountdownAndAfterExtend() {
+        fun assertCountdownMatches(endMs: Long) {
+            val whenMs = RestTimerRules.notificationCountdownWhenMs(endMs)
+            var nowMs = endMs - 120_000L
+            while (nowMs <= endMs - 1L) {
+                val notificationSec = Math.floorDiv(whenMs - nowMs, 1000L).toInt()
+                val appSec = RepDayRules.remainingRestSeconds(endMs, nowMs)
+                assertEquals("Mismatch at remainingMs=${endMs - nowMs}", appSec, notificationSec)
+                nowMs += 37L
+            }
+            // Boundary check at exact endMs: both show 0
+            assertEquals(0, Math.floorDiv(whenMs - endMs, 1000L).toInt())
+            assertEquals(0, RepDayRules.remainingRestSeconds(endMs, endMs))
+        }
+
+        val initialEndMs = 10_000_000L
+        assertCountdownMatches(initialEndMs)
+
+        // Check after +30s extension as well
+        val adjusted = RestTimerRules.adjustRestEndTime(
+            currentEndTimeMs = initialEndMs,
+            currentTotalDurationSec = 90,
+            completed = false,
+            deltaSeconds = 30,
+            nowMs = initialEndMs - 45_000L
+        )
+        assertEquals(initialEndMs + 30_000L, adjusted.endTimeMs)
+        assertCountdownMatches(adjusted.endTimeMs!!)
+    }
+
+    @Test
+    fun nextClockTickDelayMs_refreshesFastAndBoundaryAlignedDuringActiveRest() {
+        val endMs = 5_000_000L
+        // 500 ms until next displayed second -> capped at 100 ms
+        assertEquals(100L, RestTimerRules.nextClockTickDelayMs(endMs, false, endMs - 1_500L))
+        // 42 ms until next displayed second -> lands right on the boundary
+        assertEquals(42L, RestTimerRules.nextClockTickDelayMs(endMs, false, endMs - 1_042L))
+        // 1 ms until next displayed second -> clamped to 10 ms minimum
+        assertEquals(10L, RestTimerRules.nextClockTickDelayMs(endMs, false, endMs - 1_001L))
+        // Outside active rest -> normal 250 ms cadence
+        assertEquals(250L, RestTimerRules.nextClockTickDelayMs(null, false, endMs))
+        assertEquals(250L, RestTimerRules.nextClockTickDelayMs(endMs, true, endMs - 5_000L))
+    }
+
+    @Test
+    fun synthesizeRestChimePcm_producesAudibleOneSecondThreeToneWaveform() {
+        val pcm = RestTimerRules.synthesizeRestChimePcm(RestTimerRules.CHIME_SAMPLE_RATE)
+        assertEquals((RestTimerRules.CHIME_SAMPLE_RATE * 1.05).toInt(), pcm.size)
+        val peak = pcm.maxOf { abs(it.toInt()) }
+        val expectedPeak = (0.80 * Short.MAX_VALUE).toInt()
+        assertTrue("Expected peak near $expectedPeak, was $peak", abs(peak - expectedPeak) <= 10)
+        // Smooth end fade avoids click on stop
+        assertTrue("Expected final sample near zero, was ${pcm.last()}", abs(pcm.last().toInt()) < 50)
     }
 }

@@ -111,7 +111,7 @@ fun FloatingToastPill(
         modifier = modifier
     ) {
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(22.dp),
             color = colors.surfaceElevated,
             border = BorderStroke(1.dp, colors.borderStrong),
             shadowElevation = 8.dp
@@ -131,7 +131,7 @@ fun FloatingToastPill(
                     text = message.orEmpty(),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

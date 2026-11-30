@@ -26,4 +26,7 @@
     <string name="dialog_discard_changes_title">Discard unsaved changes?</string>
     <string name="dialog_discard_changes_body">Your edits have not been saved yet. Discard them and close?</string>
     <string name="new_exercise_library_hint">New exercise — will be saved to your library</string>
+    <string name="notification_rest_prefix">Rest</string>
+    <string name="notification_session_prefix">Session</string>
+    <string name="notification_timer_separator">·</string>
 </resources>

@@ -403,6 +403,17 @@ object RepDayRules {
         return if (a == b) "$a" else "$a-$b"
     }
 
+    /**
+     * Placeholder for an empty reps input in an active workout.
+     * Shows the previous session's reps if available; otherwise shows the full normalized
+     * target range (e.g. "8-10" or "5"), falling back to "Reps".
+     */
+    fun repsPlaceholder(prevReps: Int?, targetRepRange: String?): String {
+        if (prevReps != null) return prevReps.toString()
+        val bounds = parseRepBounds(targetRepRange) ?: return "Reps"
+        return normalizeRepRange(bounds.first, bounds.second)
+    }
+
     fun snapRpe(value: Double): Double {
         val snapped = (value * 2.0).roundToInt() / 2.0
         return snapped.coerceIn(6.0, 10.0)

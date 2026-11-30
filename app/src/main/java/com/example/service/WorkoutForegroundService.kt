@@ -13,6 +13,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -23,7 +25,6 @@ import com.example.data.local.RestClaimStatus
 import com.example.data.local.RestTimerSnapshot
 import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
-import com.example.domain.RepDayRules
 import com.example.domain.RestCompletionOutcome
 import com.example.domain.RestTimerRules
 import com.example.ui.util.FeedbackUtils
@@ -45,7 +46,9 @@ class WorkoutForegroundService : Service() {
 
     private var observerJob: Job? = null
     private var countdownJob: Job? = null
+    private var alertJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var alertWakeLock: PowerManager.WakeLock? = null
 
     private var latestWorkout: ActiveWorkout? = null
     private var latestRest: RestTimerSnapshot = RestTimerSnapshot()
@@ -106,8 +109,10 @@ class WorkoutForegroundService : Service() {
 
     override fun onDestroy() {
         releaseWakeLock()
+        releaseAlertWakeLock()
         cancelRestDoneNotification()
         countdownJob?.cancel()
+        alertJob?.cancel()
         startupCheckJob?.cancel()
         observerJob?.cancel()
         serviceScope.cancel()
@@ -233,17 +238,7 @@ class WorkoutForegroundService : Service() {
             )
             when (claim.status) {
                 RestClaimStatus.COMPLETED_WITH_ALERT -> {
-                    val settings = dataStore.settingsFlow.first()
-                    val workout = dataStore.activeWorkoutFlow.first()
-                    val nextSet = RestTimerRules.findNextIncompleteSet(workout, claim.exerciseName)
-                    val message = RestTimerRules.formatRestDoneNotificationText(nextSet, claim.exerciseName)
-                    postRestDoneHeadsUpNotification(message)
-                    if (settings.vibrateOnRestEnd) {
-                        FeedbackUtils.triggerRestCompleteVibration(applicationContext)
-                    }
-                    if (settings.soundEnabled) {
-                        FeedbackUtils.playRestCompleteChime(applicationContext)
-                    }
+                    launchRestCompleteAlert()
                 }
                 RestClaimStatus.COMPLETED_SILENT_STALE -> {
                     // Ended more than 5s ago (e.g. process was killed): mark Done silently.
@@ -253,6 +248,28 @@ class WorkoutForegroundService : Service() {
         } finally {
             activeScheduledEndTimeMs = null
             releaseWakeLock()
+        }
+    }
+
+    // The rest-complete alert MUST run in its own job on serviceScope and never inside countdownJob.
+    // Saving the claimed completion in DataStore causes observerJob -> syncCountdownAndWakeLock to
+    // immediately cancel countdownJob and release the countdown wake lock. Running the alert inside
+    // countdownJob would therefore cancel itself at the next suspension point (reading settings
+    // or playing the chime). alertJob is never cancelled by syncCountdownAndWakeLock — only in onDestroy.
+    private fun launchRestCompleteAlert() {
+        acquireAlertWakeLock(RestTimerRules.ALERT_WAKE_LOCK_TIMEOUT_MS)
+        alertJob = serviceScope.launch {
+            try {
+                val settings = dataStore.settingsFlow.first()
+                if (settings.vibrateOnRestEnd) {
+                    FeedbackUtils.triggerRestCompleteVibration(applicationContext)
+                }
+                if (settings.soundEnabled) {
+                    FeedbackUtils.playRestCompleteChime(applicationContext)
+                }
+            } finally {
+                releaseAlertWakeLock()
+            }
         }
     }
 
@@ -277,6 +294,33 @@ class WorkoutForegroundService : Service() {
     private fun releaseWakeLock() {
         runCatching {
             val lock = wakeLock
+            if (lock != null && lock.isHeld) {
+                lock.release()
+            }
+        }
+    }
+
+    private fun acquireAlertWakeLock(timeoutMs: Long) {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val existing = alertWakeLock
+            if (existing != null && existing.isHeld) {
+                existing.release()
+            }
+            val lock = existing ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                ALERT_WAKE_LOCK_TAG
+            ).apply {
+                setReferenceCounted(false)
+                alertWakeLock = this
+            }
+            lock.acquire(timeoutMs.coerceAtLeast(1_000L))
+        }
+    }
+
+    private fun releaseAlertWakeLock() {
+        runCatching {
+            val lock = alertWakeLock
             if (lock != null && lock.isHeld) {
                 lock.release()
             }
@@ -311,12 +355,12 @@ class WorkoutForegroundService : Service() {
         workout: ActiveWorkout?,
         rest: RestTimerSnapshot
     ): Notification {
-        val now = System.currentTimeMillis()
-        val isCountingDown = !rest.completed && rest.endTimeMs != null && rest.endTimeMs > now
+        val nowWallMs = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val countingDownEndMs = rest.endTimeMs?.takeIf { !rest.completed && it > nowWallMs }
         val isRestDone = rest.completed
 
         val title = workout?.routineName?.ifBlank { "Active Workout" } ?: "Active Workout"
-        val elapsedSec = if (workout != null) ((now - workout.startedAt) / 1000L).coerceAtLeast(0L) else 0L
         val completedSets = workout?.exercises?.sumOf { ex -> ex.sets.count { it.completed } } ?: 0
         val totalSets = workout?.exercises?.sumOf { it.sets.size } ?: 0
 
@@ -331,16 +375,32 @@ class WorkoutForegroundService : Service() {
             .setContentIntent(createOpenActiveWorkoutPendingIntent())
 
         when {
-            isCountingDown -> {
-                val endMs = rest.endTimeMs!!
+            countingDownEndMs != null -> {
                 val restLabel = rest.exerciseName.ifBlank { "Rest timer" }
+                val restBase = RestTimerRules.restChronometerBaseElapsedMs(
+                    endTimeMs = countingDownEndMs,
+                    nowWallMs = nowWallMs,
+                    nowElapsedMs = nowElapsedMs
+                )
+                val sessionBase = RestTimerRules.sessionChronometerBaseElapsedMs(
+                    startedAtMs = workout?.startedAt ?: nowWallMs,
+                    nowWallMs = nowWallMs,
+                    nowElapsedMs = nowElapsedMs
+                )
+                val timersView = RemoteViews(packageName, R.layout.notification_workout_timers).apply {
+                    setChronometerCountDown(R.id.notification_rest_chronometer, true)
+                    setChronometer(R.id.notification_rest_chronometer, restBase, null, true)
+                    setChronometerCountDown(R.id.notification_session_chronometer, false)
+                    setChronometer(R.id.notification_session_chronometer, sessionBase, null, true)
+                    setTextViewText(R.id.notification_exercise_name, restLabel)
+                }
                 builder
                     .setContentText("Resting · $restLabel")
-                    .setSubText("Session ${RepDayRules.formatElapsed(elapsedSec)}")
-                    .setShowWhen(true)
-                    .setWhen(endMs)
-                    .setUsesChronometer(true)
-                    .setChronometerCountDown(true)
+                    .setShowWhen(false)
+                    .setUsesChronometer(false)
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(timersView)
+                    .setCustomBigContentView(timersView)
                     .addAction(
                         0,
                         "+30s",
@@ -357,7 +417,7 @@ class WorkoutForegroundService : Service() {
                 builder
                     .setContentText(RestTimerRules.formatRestDoneNotificationText(nextSet, rest.exerciseName))
                     .setShowWhen(true)
-                    .setWhen(workout?.startedAt ?: now)
+                    .setWhen(workout?.startedAt ?: nowWallMs)
                     .setUsesChronometer(true)
                     .setChronometerCountDown(false)
                     .addAction(
@@ -380,17 +440,13 @@ class WorkoutForegroundService : Service() {
                 builder
                     .setContentText(progressText)
                     .setShowWhen(true)
-                    .setWhen(workout?.startedAt ?: now)
+                    .setWhen(workout?.startedAt ?: nowWallMs)
                     .setUsesChronometer(true)
                     .setChronometerCountDown(false)
             }
         }
 
         return builder.build()
-    }
-
-    private fun postRestDoneHeadsUpNotification(message: String) {
-        postRestDoneHeadsUpNotification(applicationContext, message)
     }
 
     private fun cancelRestDoneNotification() {
@@ -434,6 +490,7 @@ class WorkoutForegroundService : Service() {
         private const val REQUEST_CODE_ADD_30S = 2002
         private const val REQUEST_CODE_SKIP = 2003
         private const val WAKE_LOCK_TAG = "RepDay:RestTimerWakeLock"
+        private const val ALERT_WAKE_LOCK_TAG = "RepDay:RestAlertWakeLock"
 
         fun hasNotificationPermission(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -456,37 +513,9 @@ class WorkoutForegroundService : Service() {
                 setSound(null, null)
                 enableVibration(false)
             }
-            val restDoneChannel = NotificationChannel(
-                CHANNEL_REST_TIMER,
-                "Rest timer",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Heads-up alerts when a workout rest timer ends"
-                // Sound and vibration are handled explicitly so preferences + audio ducking apply cleanly
-                setSound(null, null)
-                enableVibration(false)
-            }
             nm.createNotificationChannel(ongoingChannel)
-            nm.createNotificationChannel(restDoneChannel)
-        }
-
-        fun postRestDoneHeadsUpNotification(context: Context, message: String) {
-            if (!hasNotificationPermission(context)) return
-            ensureNotificationChannels(context)
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            val notification = NotificationCompat.Builder(context, CHANNEL_REST_TIMER)
-                .setSmallIcon(R.drawable.ic_stat_repday)
-                .setContentTitle("Rest Complete")
-                .setContentText(message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setAutoCancel(true)
-                .setDefaults(0)
-                .setContentIntent(createOpenActiveWorkoutPendingIntent(context))
-                .build()
-            nm.notify(NOTIFICATION_ID_REST_DONE, notification)
+            // Remove the obsolete heads-up rest-done channel from system notification settings.
+            nm.deleteNotificationChannel(CHANNEL_REST_TIMER)
         }
 
         fun cancelRestDoneNotification(context: Context) {

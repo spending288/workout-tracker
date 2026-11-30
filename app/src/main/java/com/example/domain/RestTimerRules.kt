@@ -1,6 +1,11 @@
 package com.example.domain
 
 import com.example.data.model.ActiveWorkout
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class RestCompletionOutcome {
     INACTIVE,
@@ -25,8 +30,10 @@ object RestTimerRules {
     const val STALE_ALERT_GRACE_MS = 5_000L
     const val SERVICE_STARTUP_GRACE_MS = 5_000L
     const val WAKE_LOCK_BUFFER_MS = 10_000L
+    const val ALERT_WAKE_LOCK_TIMEOUT_MS = 3_000L
     const val MAX_REST_DURATION_SEC = 600
     const val MAX_WAKE_LOCK_TIMEOUT_MS = MAX_REST_DURATION_SEC * 1000L + WAKE_LOCK_BUFFER_MS
+    const val CHIME_SAMPLE_RATE = 48_000
 
     /**
      * Evaluates the rest timer against [nowMs] using the stored [endTimeMs] as the single
@@ -183,5 +190,109 @@ object RestTimerRules {
         if (hasActiveWorkout) return false
         if (sawNonNullWorkout) return true
         return elapsedSinceStartMs >= startupGraceMs
+    }
+
+    /**
+     * Timestamp passed to `NotificationCompat.Builder.setWhen(...)` (or converted to an
+     * elapsedRealtime base via [restChronometerBaseElapsedMs]) for a countdown chronometer.
+     *
+     * The app's [RepDayRules.remainingRestSeconds] rounds up (`ceil`) so 0:00 appears exactly at
+     * [endTimeMs], whereas Android's countdown chronometer rounds down (`floor((when - now) / 1000)`).
+     * Adding 999 ms makes Android's floored display match the app's ceiled display across the
+     * entire countdown while actual rest completion (chime, vibration, heads-up) still triggers
+     * strictly at [endTimeMs].
+     */
+    fun notificationCountdownWhenMs(endTimeMs: Long): Long = endTimeMs + 999L
+
+    /**
+     * Computes the `SystemClock.elapsedRealtime()` base for a countdown `Chronometer` in a
+     * `RemoteViews` notification so its floored countdown matches [RepDayRules.remainingRestSeconds].
+     */
+    fun restChronometerBaseElapsedMs(
+        endTimeMs: Long,
+        nowWallMs: Long,
+        nowElapsedMs: Long
+    ): Long = nowElapsedMs + (notificationCountdownWhenMs(endTimeMs) - nowWallMs)
+
+    /**
+     * Computes the `SystemClock.elapsedRealtime()` base for a count-up session `Chronometer` in a
+     * `RemoteViews` notification so its floored elapsed seconds match the in-app session clock
+     * (`((nowWallMs - startedAtMs) / 1000L).coerceAtLeast(0L)`).
+     */
+    fun sessionChronometerBaseElapsedMs(
+        startedAtMs: Long,
+        nowWallMs: Long,
+        nowElapsedMs: Long
+    ): Long {
+        val elapsedMs = (nowWallMs - startedAtMs).coerceAtLeast(0L)
+        return nowElapsedMs - elapsedMs
+    }
+
+    /**
+     * Delay before the next in-app clock tick. While a rest countdown is actively running,
+     * aligns to the exact moment the displayed ceil second changes and ticks at least every
+     * 100 ms so the UI never visibly lags the notification chronometer.
+     */
+    fun nextClockTickDelayMs(
+        restEndTimeMs: Long?,
+        restCompleted: Boolean,
+        nowMs: Long
+    ): Long {
+        if (!restCompleted && restEndTimeMs != null && restEndTimeMs > nowMs) {
+            val remainingMs = restEndTimeMs - nowMs
+            val msToNextSecond = ((remainingMs - 1L) % 1000L) + 1L
+            return msToNextSecond.coerceIn(10L, 100L)
+        }
+        return 250L
+    }
+
+    /**
+     * Synthesizes a ~1.05 s, 48 kHz mono 16-bit PCM three-tone rising chime (A5 -> C#6 -> E6)
+     * with a crisp second harmonic, slower exponential decay, smooth end fade-out, and peak
+     * normalized to ~0.8 of full scale so it cuts cleanly through gym noise.
+     */
+    fun synthesizeRestChimePcm(sampleRate: Int = CHIME_SAMPLE_RATE): ShortArray {
+        val totalDurationSec = 1.05
+        val numSamples = (sampleRate * totalDurationSec).roundToInt()
+        val mix = DoubleArray(numSamples)
+
+        // Three rising tones (A5, C#6, E6) staggered at 0 ms, 220 ms, 440 ms
+        val startsSec = doubleArrayOf(0.0, 0.22, 0.44)
+        val freqsHz = doubleArrayOf(880.0, 1108.73, 1318.51)
+        val decayTauSec = doubleArrayOf(0.20, 0.22, 0.28)
+        val gains = doubleArrayOf(0.85, 0.92, 1.0)
+        val attackSec = 0.008
+        val endFadeSec = 0.025
+
+        var peakAbs = 0.0
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / sampleRate
+            var sample = 0.0
+            for (n in startsSec.indices) {
+                val dt = t - startsSec[n]
+                if (dt >= 0.0) {
+                    val attack = if (dt < attackSec) dt / attackSec else 1.0
+                    val decay = exp(-dt / decayTauSec[n])
+                    val f = freqsHz[n]
+                    val tone = sin(2.0 * PI * f * dt) + 0.18 * sin(2.0 * PI * (2.0 * f) * dt)
+                    sample += gains[n] * attack * decay * tone
+                }
+            }
+            val remainingSec = totalDurationSec - t
+            if (remainingSec < endFadeSec) {
+                sample *= (remainingSec / endFadeSec).coerceIn(0.0, 1.0)
+            }
+            mix[i] = sample
+            val a = abs(sample)
+            if (a > peakAbs) peakAbs = a
+        }
+
+        val targetPeak = 0.80 * Short.MAX_VALUE
+        val scale = if (peakAbs > 0.0) targetPeak / peakAbs else 0.0
+        return ShortArray(numSamples) { idx ->
+            (mix[idx] * scale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
     }
 }

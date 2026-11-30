@@ -622,17 +622,38 @@ class ActiveWorkoutViewModelTest {
         }
     }
 
+    @Test
+    fun playTestRestChime_showsPlaybackResultInToast() = runTest {
+        val repo = FakeRepDayDataSource()
+        val platform = FakeWorkoutPlatformHooks().apply {
+            chimeResult = "played: focus granted, playState=PLAYING, 50400/50400 samples"
+        }
+        val vm = createViewModel(repo = repo, platform = platform)
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.playTestRestChime()
+        runCurrent()
+
+        assertEquals(
+            "played: focus granted, playState=PLAYING, 50400/50400 samples",
+            vm.uiState.value.toastMessage
+        )
+        collectJob.cancel()
+        vm.viewModelScope.cancel()
+    }
+
     private class FakeWorkoutPlatformHooks : WorkoutPlatformHooks {
         private var onStopCallback: (() -> Unit)? = null
         var serviceStartCount = 0
         var serviceStopCount = 0
+        var chimeResult: String = "played: test"
 
         override fun triggerLightTick() = Unit
         override fun triggerRestCompleteVibration() = Unit
-        override suspend fun playRestCompleteChime() = Unit
+        override suspend fun playRestCompleteChime(): String = chimeResult
         override fun startOrSyncWorkoutService() { serviceStartCount += 1 }
         override fun stopWorkoutService() { serviceStopCount += 1 }
-        override fun postRestDoneHeadsUpNotification(message: String) = Unit
         override fun cancelRestDoneNotification() = Unit
         override fun shouldPromptNotificationPermission(): Boolean = false
 

@@ -167,4 +167,14 @@ class RepDayRulesTest {
         assertEquals("Barbell Bench Press", draft.exercises[0].name)
         assertEquals("8", draft.exercises[0].repRange)
     }
+
+    @Test
+    fun repsPlaceholder_prefersPreviousRepsThenFullTargetRangeThenFallback() {
+        assertEquals("9", RepDayRules.repsPlaceholder(prevReps = 9, targetRepRange = "8-10"))
+        assertEquals("8-10", RepDayRules.repsPlaceholder(prevReps = null, targetRepRange = "8-10"))
+        assertEquals("10-12", RepDayRules.repsPlaceholder(prevReps = null, targetRepRange = " 10-12 "))
+        assertEquals("5", RepDayRules.repsPlaceholder(prevReps = null, targetRepRange = "5"))
+        assertEquals("Reps", RepDayRules.repsPlaceholder(prevReps = null, targetRepRange = null))
+        assertEquals("Reps", RepDayRules.repsPlaceholder(prevReps = null, targetRepRange = "   "))
+    }
 }

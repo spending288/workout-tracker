@@ -16,10 +16,9 @@ import com.example.ui.util.FeedbackUtils
 interface WorkoutPlatformHooks {
     fun triggerLightTick()
     fun triggerRestCompleteVibration()
-    suspend fun playRestCompleteChime()
+    suspend fun playRestCompleteChime(): String
     fun startOrSyncWorkoutService()
     fun stopWorkoutService()
-    fun postRestDoneHeadsUpNotification(message: String)
     fun cancelRestDoneNotification()
     fun shouldPromptNotificationPermission(): Boolean
     fun registerProcessStopObserver(onStop: () -> Unit): () -> Unit
@@ -43,9 +42,8 @@ class AndroidWorkoutPlatformHooks(
         FeedbackUtils.triggerRestCompleteVibration(application)
     }
 
-    override suspend fun playRestCompleteChime() {
+    override suspend fun playRestCompleteChime(): String =
         FeedbackUtils.playRestCompleteChime(application)
-    }
 
     override fun startOrSyncWorkoutService() {
         WorkoutForegroundService.startOrSync(application)
@@ -53,10 +51,6 @@ class AndroidWorkoutPlatformHooks(
 
     override fun stopWorkoutService() {
         WorkoutForegroundService.stop(application)
-    }
-
-    override fun postRestDoneHeadsUpNotification(message: String) {
-        WorkoutForegroundService.postRestDoneHeadsUpNotification(application, message)
     }
 
     override fun cancelRestDoneNotification() {

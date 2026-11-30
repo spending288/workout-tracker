@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -96,6 +98,7 @@ import com.example.domain.AutoBackupRules
 import com.example.domain.LoadTypeRules
 import com.example.domain.RepDayRules
 import com.example.domain.SampleDataRules
+import com.example.ui.components.FloatingToastPill
 import com.example.ui.components.RestPickerInline
 import com.example.ui.theme.LocalRepDayColors
 import com.example.ui.theme.MonoTabularStyle
@@ -132,7 +135,9 @@ fun SettingsSheet(
     autoBackupFolderLabel: String? = null,
     onChooseAutoBackupFolder: () -> Unit = {},
     onSetAutoBackupEnabled: (Boolean) -> Unit = {},
-    onBackupNow: () -> Unit = {}
+    onBackupNow: () -> Unit = {},
+    onPlayTestSound: () -> Unit = {},
+    toastMessage: String? = null
 ) {
     val colors = LocalRepDayColors.current
     val systemDark = isSystemInDarkTheme()
@@ -252,12 +257,15 @@ fun SettingsSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = null
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
         ) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
             // Header
             Row(
                 modifier = Modifier
@@ -603,30 +611,58 @@ fun SettingsSheet(
                     border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Rest Complete Chime", style = MaterialTheme.typography.titleSmall, color = colors.text)
-                            Text(
-                                text = if (settings.soundEnabled) "On · Two-tone chime at 0:00" else "Muted · Silent countdown",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Rest Complete Chime", style = MaterialTheme.typography.titleSmall, color = colors.text)
+                                Text(
+                                    text = if (settings.soundEnabled) "On · Three-tone chime at 0:00" else "Muted · Silent countdown",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = settings.soundEnabled,
+                                onCheckedChange = { onUpdateSettings(settings.copy(soundEnabled = it)) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = colors.accentFg,
+                                    checkedTrackColor = colors.accent
+                                ),
+                                modifier = Modifier.testTag("setting_rest_chime_switch")
                             )
                         }
-                        Switch(
-                            checked = settings.soundEnabled,
-                            onCheckedChange = { onUpdateSettings(settings.copy(soundEnabled = it)) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.accentFg,
-                                checkedTrackColor = colors.accent
-                            ),
-                            modifier = Modifier.testTag("setting_rest_chime_switch")
-                        )
+                        OutlinedButton(
+                            onClick = onPlayTestSound,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.borderStrong),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("setting_play_test_sound_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Play test sound",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.text
+                            )
+                        }
                     }
                 }
 
@@ -912,6 +948,13 @@ fun SettingsSheet(
                     }
                 }
             }
+            }
+            FloatingToastPill(
+                message = toastMessage,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+            )
         }
     }
 }

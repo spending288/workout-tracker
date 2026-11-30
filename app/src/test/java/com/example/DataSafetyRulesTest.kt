@@ -715,10 +715,9 @@ class DataSafetyRulesTest {
     private class NoOpPlatformHooks : WorkoutPlatformHooks {
         override fun triggerLightTick() = Unit
         override fun triggerRestCompleteVibration() = Unit
-        override suspend fun playRestCompleteChime() = Unit
+        override suspend fun playRestCompleteChime(): String = "played: test"
         override fun startOrSyncWorkoutService() = Unit
         override fun stopWorkoutService() = Unit
-        override fun postRestDoneHeadsUpNotification(message: String) = Unit
         override fun cancelRestDoneNotification() = Unit
         override fun shouldPromptNotificationPermission(): Boolean = false
         override fun registerProcessStopObserver(onStop: () -> Unit): () -> Unit = {}

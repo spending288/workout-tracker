@@ -177,6 +177,7 @@ class RepDayViewModel(
     val restTimer: StateFlow<RestTimerUiState> = _restUi.asStateFlow()
 
     private var toastJob: Job? = null
+    private var testChimeJob: Job? = null
     private var lastChimedEndTimeMs: Long? = null
 
     private var hasLocalActiveWorkoutMutation: Boolean = false
@@ -488,7 +489,13 @@ class RepDayViewModel(
                 if (snap.endTimeMs != null || snap.completed) {
                     syncRestUiFromSnapshot(snap)
                 }
-                delay(250L)
+                delay(
+                    RestTimerRules.nextClockTickDelayMs(
+                        restEndTimeMs = snap.endTimeMs,
+                        restCompleted = snap.completed,
+                        nowMs = clock()
+                    )
+                )
             }
         }
     }
@@ -534,15 +541,6 @@ class RepDayViewModel(
                         )
                         if (claim.status == RestClaimStatus.COMPLETED_WITH_ALERT) {
                             val currentSettings = _settings.value
-                            val nextSet = RestTimerRules.findNextIncompleteSet(
-                                _activeWorkout.value,
-                                claim.exerciseName
-                            )
-                            val message = RestTimerRules.formatRestDoneNotificationText(
-                                nextSet,
-                                claim.exerciseName
-                            )
-                            platform.postRestDoneHeadsUpNotification(message)
                             if (currentSettings.vibrateOnRestEnd) {
                                 platform.triggerRestCompleteVibration()
                             }
@@ -556,11 +554,19 @@ class RepDayViewModel(
         }
     }
 
-    fun showToast(message: String) {
+    fun playTestRestChime() {
+        if (testChimeJob?.isActive == true) return
+        testChimeJob = viewModelScope.launch {
+            val result = platform.playRestCompleteChime()
+            showToast(result, durationMs = 4500L)
+        }
+    }
+
+    fun showToast(message: String, durationMs: Long = 2600L) {
         toastJob?.cancel()
         _localState.update { it.copy(toastMessage = message) }
         toastJob = viewModelScope.launch {
-            delay(2600L)
+            delay(durationMs)
             _localState.update { it.copy(toastMessage = null) }
         }
     }
