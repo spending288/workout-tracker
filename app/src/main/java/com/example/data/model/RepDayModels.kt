@@ -82,7 +82,14 @@ enum class SortDirection {
 enum class RestSound(val label: String) {
     CHIME("Chime"),
     COUNTDOWN("Countdown"),
-    CUSTOM("Your own sound")
+    // Kept only so old saved settings and backups containing "CUSTOM" still load.
+    CUSTOM("Chime");
+
+    fun normalized(): RestSound = if (this == CUSTOM) CHIME else this
+
+    companion object {
+        val selectableEntries: List<RestSound> = listOf(CHIME, COUNTDOWN)
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -274,8 +281,6 @@ data class AppSettings(
     val defaultRestSeconds: Int = 90,
     val soundEnabled: Boolean = true,
     val restSound: RestSound = RestSound.CHIME,
-    val customRestSoundUri: String? = null,
-    val customRestSoundName: String? = null,
     val vibrateOnRestEnd: Boolean = true,
     // On by default for new installs. Existing users who had it off are asked once (screenOnPromptShown).
     val keepScreenOnDuringWorkout: Boolean = true,
@@ -293,4 +298,7 @@ data class AppSettings(
     // Folder chosen with the system picker (a content:// tree URI with persisted permission).
     val autoBackupFolderUri: String? = null,
     val lastAutoBackupMs: Long = 0L
-)
+) {
+    fun normalized(): AppSettings =
+        if (restSound == RestSound.CUSTOM) copy(restSound = RestSound.CHIME) else this
+}

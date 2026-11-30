@@ -356,7 +356,8 @@ object RepDayBackupRules {
             routines = hydratedRoutines,
             plans = hydratedPlans,
             history = hydratedHistory,
-            customExercises = normalizedCustom
+            customExercises = normalizedCustom,
+            settings = parsed.settings.normalized()
         )
 
         return BackupValidationResult.Valid(
@@ -395,7 +396,7 @@ object RepDayBackupRules {
                 backup.routines.forEach { r -> r.exercises.forEach { allExerciseNames.add(it.name) } }
                 backup.history.forEach { w -> w.exercises.forEach { allExerciseNames.add(it.name) } }
                 val customToSave = RepDayRules.extractNewCustomExercises(allExerciseNames, emptyList())
-                val mergedSettings = backup.settings.copy(
+                val mergedSettings = backup.settings.normalized().copy(
                     autoBackupEnabled = currentSettings.autoBackupEnabled,
                     autoBackupFolderUri = currentSettings.autoBackupFolderUri,
                     lastAutoBackupMs = currentSettings.lastAutoBackupMs

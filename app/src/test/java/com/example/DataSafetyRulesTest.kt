@@ -718,9 +718,8 @@ class DataSafetyRulesTest {
         override fun triggerRestCompleteVibration() = Unit
         override suspend fun playRestCompleteSound(
             restSound: RestSound,
-            customSoundUri: String?,
             isTestPreview: Boolean
-        ): String = "played: test"
+        ): Boolean = true
         override fun startOrSyncWorkoutService() = Unit
         override fun stopWorkoutService() = Unit
         override fun cancelRestDoneNotification() = Unit

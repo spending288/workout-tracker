@@ -17,7 +17,6 @@ import com.example.data.model.CompletedSet
 import com.example.data.model.LoadType
 import com.example.data.model.CompletedWorkout
 import com.example.data.model.PlateCalculatorSettings
-import com.example.data.model.RestSound
 import com.example.data.model.Routine
 import com.example.data.model.RoutineSortField
 import com.example.data.model.SetTag
@@ -328,8 +327,12 @@ class RepDayViewModel(
         viewModelScope.launch {
             repository.initializeAndBackfill()
             val savedSettings = repository.getSettingsOnce()
+            val normalizedSettings = savedSettings.normalized()
+            if (normalizedSettings != savedSettings) {
+                repository.saveSettings(normalizedSettings)
+            }
             if (!hasLocalSettingsMutation) {
-                _settings.value = savedSettings
+                _settings.value = normalizedSettings
             }
             val savedWorkout = repository.getActiveWorkoutOnce()
             if (!hasLocalActiveWorkoutMutation) {
@@ -548,7 +551,6 @@ class RepDayViewModel(
                             if (currentSettings.soundEnabled) {
                                 platform.playRestCompleteSound(
                                     restSound = currentSettings.restSound,
-                                    customSoundUri = currentSettings.customRestSoundUri,
                                     isTestPreview = false
                                 )
                             }
@@ -563,24 +565,17 @@ class RepDayViewModel(
         if (testChimeJob?.isActive == true) return
         val current = _settings.value
         testChimeJob = viewModelScope.launch {
-            val result = platform.playRestCompleteSound(
+            val played = platform.playRestCompleteSound(
                 restSound = current.restSound,
-                customSoundUri = current.customRestSoundUri,
                 isTestPreview = true
             )
-            showToast(result, durationMs = 4500L)
+            if (!played) {
+                showToast(
+                    "Couldn't play the sound. Check that media volume is turned up.",
+                    durationMs = 4500L
+                )
+            }
         }
-    }
-
-    fun onCustomRestSoundChosen(uri: String, displayName: String) {
-        mutateSettings {
-            it.copy(
-                restSound = RestSound.CUSTOM,
-                customRestSoundUri = uri,
-                customRestSoundName = displayName
-            )
-        }
-        showToast("Rest sound set to $displayName")
     }
 
     fun showToast(message: String, durationMs: Long = 2600L) {

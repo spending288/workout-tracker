@@ -103,7 +103,6 @@ import com.example.ui.sheets.SettingsSheet
 import com.example.ui.theme.LocalRepDayColors
 import com.example.ui.theme.MonoTabularStyle
 import com.example.ui.theme.RepDayTheme
-import com.example.ui.util.FeedbackUtils
 import com.example.ui.viewmodel.PendingWorkoutStart
 import com.example.ui.viewmodel.PrimaryTab
 import com.example.ui.viewmodel.RepDayViewModel
@@ -216,23 +215,6 @@ fun RepDayApp(
                 viewModel.showToast("Could not read selected file")
             } else {
                 viewModel.stageBackupImportJson(content)
-            }
-        }
-    }
-
-    // Audio picker for "Your own sound" — uses zero-permission Storage Access Framework.
-    val customSoundLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        coroutineScope.launch {
-            val imported = withContext(Dispatchers.IO) {
-                FeedbackUtils.importCustomRestSound(context, uri)
-            }
-            if (imported == null) {
-                viewModel.showToast("Couldn't read that audio file. Try another one.")
-            } else {
-                viewModel.onCustomRestSoundChosen(imported.first, imported.second)
             }
         }
     }
@@ -559,7 +541,6 @@ fun RepDayApp(
                     onSetAutoBackupEnabled = viewModel::setAutoBackupEnabled,
                     onBackupNow = viewModel::backUpNow,
                     onPlayTestSound = viewModel::playTestRestChime,
-                    onChooseCustomRestSound = { customSoundLauncher.launch(arrayOf("audio/*")) },
                     toastMessage = state.toastMessage
                 )
             }

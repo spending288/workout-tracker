@@ -624,43 +624,63 @@ class ActiveWorkoutViewModelTest {
     }
 
     @Test
-    fun playTestRestChime_showsPlaybackResultInToastAndUsesSelectedSound() = runTest {
+    fun playTestRestChime_staysSilentOnSuccessAndShowsPlainMessageOnFailure() = runTest {
         val repo = FakeRepDayDataSource()
         val platform = FakeWorkoutPlatformHooks().apply {
-            chimeResult = "played: focus granted, playState=PLAYING, 50400/50400 samples"
+            chimeSucceeded = true
         }
         val vm = createViewModel(repo = repo, platform = platform)
         val collectJob = launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
-        // Default selection: CHIME
+        // Default selection: CHIME — plays silently with no toast
         vm.playTestRestChime()
         runCurrent()
         assertEquals(RestSound.CHIME, platform.lastPlayedSound)
         assertEquals(true, platform.lastPlayedPreview)
-        assertEquals(
-            "played: focus granted, playState=PLAYING, 50400/50400 samples",
-            vm.uiState.value.toastMessage
-        )
+        assertNull(vm.uiState.value.toastMessage)
 
-        // Switching to COUNTDOWN plays COUNTDOWN preview
+        // Switching to COUNTDOWN plays COUNTDOWN preview with no toast
         vm.updateSettings(vm.uiState.value.settings.copy(restSound = RestSound.COUNTDOWN))
         runCurrent()
         vm.playTestRestChime()
         runCurrent()
         assertEquals(RestSound.COUNTDOWN, platform.lastPlayedSound)
         assertEquals(true, platform.lastPlayedPreview)
+        assertNull(vm.uiState.value.toastMessage)
 
-        // Choosing a custom sound selects CUSTOM and plays that URI on test
-        vm.onCustomRestSoundChosen("file:///custom.mp3", "bell.mp3")
-        runCurrent()
-        assertEquals(RestSound.CUSTOM, vm.uiState.value.settings.restSound)
-        assertEquals("bell.mp3", vm.uiState.value.settings.customRestSoundName)
+        // When playback fails, shows the plain user-facing message (no technical text)
+        platform.chimeSucceeded = false
         vm.playTestRestChime()
         runCurrent()
-        assertEquals(RestSound.CUSTOM, platform.lastPlayedSound)
-        assertEquals("file:///custom.mp3", platform.lastPlayedCustomUri)
-        assertEquals(true, platform.lastPlayedPreview)
+        assertEquals(
+            "Couldn't play the sound. Check that media volume is turned up.",
+            vm.uiState.value.toastMessage
+        )
+
+        collectJob.cancel()
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun startup_convertsLegacyCustomRestSoundToChimeAndPersistsBack() = runTest {
+        val repo = FakeRepDayDataSource().apply {
+            val legacy = AppSettings(
+                restSound = RestSound.CUSTOM,
+                bodyWeightKg = 80.0,
+                autoBackupFolderUri = "content://backups"
+            )
+            persistedSettings = legacy
+            settingsFlow.value = legacy
+        }
+        val vm = createViewModel(repo = repo)
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(RestSound.CHIME, vm.uiState.value.settings.restSound)
+        assertEquals(RestSound.CHIME, repo.persistedSettings.restSound)
+        assertEquals(80.0, repo.persistedSettings.bodyWeightKg!!, 1e-6)
+        assertEquals("content://backups", repo.persistedSettings.autoBackupFolderUri)
 
         collectJob.cancel()
         vm.viewModelScope.cancel()
@@ -670,22 +690,19 @@ class ActiveWorkoutViewModelTest {
         private var onStopCallback: (() -> Unit)? = null
         var serviceStartCount = 0
         var serviceStopCount = 0
-        var chimeResult: String = "played: test"
+        var chimeSucceeded: Boolean = true
         var lastPlayedSound: RestSound? = null
-        var lastPlayedCustomUri: String? = null
         var lastPlayedPreview: Boolean? = null
 
         override fun triggerLightTick() = Unit
         override fun triggerRestCompleteVibration() = Unit
         override suspend fun playRestCompleteSound(
             restSound: RestSound,
-            customSoundUri: String?,
             isTestPreview: Boolean
-        ): String {
+        ): Boolean {
             lastPlayedSound = restSound
-            lastPlayedCustomUri = customSoundUri
             lastPlayedPreview = isTestPreview
-            return chimeResult
+            return chimeSucceeded
         }
         override fun startOrSyncWorkoutService() { serviceStartCount += 1 }
         override fun stopWorkoutService() { serviceStopCount += 1 }

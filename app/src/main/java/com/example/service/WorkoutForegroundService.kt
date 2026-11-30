@@ -57,6 +57,7 @@ class WorkoutForegroundService : Service() {
     private var latestSettings: AppSettings = AppSettings()
     private var activeScheduledEndTimeMs: Long? = null
     private var activeScheduledBeepsEndTimeMs: Long? = null
+    private var activeAlertEndTimeMs: Long? = null
 
     // Lifecycle guard: the service can start a moment before the new workout is written to
     // DataStore, so an early empty read must not stop it. See RestTimerRules.shouldStopWorkoutService.
@@ -206,7 +207,7 @@ class WorkoutForegroundService : Service() {
                     activeScheduledEndTimeMs = targetEndMs
                     countdownJob = serviceScope.launch {
                         waitUntilTimestamp(targetEndMs)
-                        handleRestTimerReachedZero(targetEndMs)
+                        launchRestTimerCompletion(targetEndMs)
                     }
                 }
                 if (settings.soundEnabled && settings.restSound == RestSound.COUNTDOWN) {
@@ -219,18 +220,22 @@ class WorkoutForegroundService : Service() {
                             totalDurationSec = rest.totalDurationSec
                         )
                         if (beepTimes.isNotEmpty()) {
+                            val firstBeepAtMs = beepTimes.first()
+                            val preWarmAtMs = RestTimerRules.countdownPreWarmTimeMs(firstBeepAtMs, now)
                             countdownBeepsJob = serviceScope.launch {
-                                for (beepAtMs in beepTimes) {
-                                    waitUntilTimestamp(beepAtMs)
-                                    if (!latestSettings.soundEnabled ||
-                                        latestSettings.restSound != RestSound.COUNTDOWN ||
-                                        latestRest.completed ||
-                                        latestRest.endTimeMs != targetEndMs
-                                    ) {
-                                        break
-                                    }
-                                    FeedbackUtils.playCountdownBeep(applicationContext)
+                                waitUntilTimestamp(preWarmAtMs)
+                                if (!latestSettings.soundEnabled ||
+                                    latestSettings.restSound != RestSound.COUNTDOWN ||
+                                    latestRest.completed ||
+                                    latestRest.endTimeMs != targetEndMs
+                                ) {
+                                    return@launch
                                 }
+                                FeedbackUtils.playCountdownBeeps(
+                                    context = applicationContext,
+                                    beepCount = beepTimes.size,
+                                    startAtMs = firstBeepAtMs
+                                )
                             }
                         }
                     }
@@ -245,9 +250,7 @@ class WorkoutForegroundService : Service() {
                 cancelCountdownBeeps()
                 activeScheduledEndTimeMs = null
                 if (!rest.completed && endMs != null) {
-                    serviceScope.launch {
-                        handleRestTimerReachedZero(endMs)
-                    }
+                    launchRestTimerCompletion(endMs)
                 } else {
                     releaseWakeLock()
                 }
@@ -271,54 +274,44 @@ class WorkoutForegroundService : Service() {
         }
     }
 
-    private suspend fun handleRestTimerReachedZero(expectedEndTimeMs: Long) {
-        try {
-            val claim = dataStore.claimRestTimerCompletion(
-                expectedEndTimeMs = expectedEndTimeMs,
-                nowMs = System.currentTimeMillis()
-            )
-            when (claim.status) {
-                RestClaimStatus.COMPLETED_WITH_ALERT -> {
-                    launchRestCompleteAlert()
-                }
-                RestClaimStatus.COMPLETED_SILENT_STALE -> {
-                    // Ended more than 5s ago (e.g. process was killed): mark Done silently.
-                }
-                RestClaimStatus.ALREADY_HANDLED -> Unit
-            }
-        } finally {
-            activeScheduledEndTimeMs = null
-            releaseWakeLock()
-        }
-    }
-
-    // The rest-complete alert MUST run in its own job on serviceScope and never inside countdownJob.
-    // Saving the claimed completion in DataStore causes observerJob -> syncCountdownAndWakeLock to
-    // immediately cancel countdownJob and release the countdown wake lock. Running the alert inside
-    // countdownJob would therefore cancel itself at the next suspension point (reading settings
-    // or playing the chime). alertJob is never cancelled by syncCountdownAndWakeLock — only in onDestroy.
-    private fun launchRestCompleteAlert() {
-        val wakeMs = if (latestSettings.restSound == RestSound.CUSTOM) {
-            6_000L
-        } else {
-            RestTimerRules.ALERT_WAKE_LOCK_TIMEOUT_MS
-        }
-        acquireAlertWakeLock(wakeMs)
+    // Both the DataStore completion claim AND the rest-complete alert MUST run inside alertJob on
+    // serviceScope — never inside countdownJob. Saving REST_COMPLETED=true inside DataStore.edit
+    // emits to observerJob -> syncCountdownAndWakeLock -> countdownJob?.cancel() BEFORE edit()
+    // resumes its caller. Running claimRestTimerCompletion in countdownJob therefore cancelled
+    // itself before launchRestCompleteAlert() was ever reached, silently dropping the final tone.
+    private fun launchRestTimerCompletion(expectedEndTimeMs: Long) {
+        if (alertJob?.isActive == true && activeAlertEndTimeMs == expectedEndTimeMs) return
+        activeScheduledEndTimeMs = null
+        activeAlertEndTimeMs = expectedEndTimeMs
+        acquireAlertWakeLock(RestTimerRules.ALERT_WAKE_LOCK_TIMEOUT_MS)
+        releaseWakeLock()
         alertJob = serviceScope.launch {
             try {
-                val settings = dataStore.settingsFlow.first()
-                if (settings.vibrateOnRestEnd) {
-                    FeedbackUtils.triggerRestCompleteVibration(applicationContext)
-                }
-                if (settings.soundEnabled) {
-                    FeedbackUtils.playRestCompleteSound(
-                        context = applicationContext,
-                        restSound = settings.restSound,
-                        customSoundUri = settings.customRestSoundUri,
-                        isTestPreview = false
-                    )
+                val claim = dataStore.claimRestTimerCompletion(
+                    expectedEndTimeMs = expectedEndTimeMs,
+                    nowMs = System.currentTimeMillis()
+                )
+                when (claim.status) {
+                    RestClaimStatus.COMPLETED_WITH_ALERT -> {
+                        val settings = dataStore.settingsFlow.first()
+                        if (settings.vibrateOnRestEnd) {
+                            FeedbackUtils.triggerRestCompleteVibration(applicationContext)
+                        }
+                        if (settings.soundEnabled) {
+                            FeedbackUtils.playRestCompleteSound(
+                                context = applicationContext,
+                                restSound = settings.restSound,
+                                isTestPreview = false
+                            )
+                        }
+                    }
+                    RestClaimStatus.COMPLETED_SILENT_STALE,
+                    RestClaimStatus.ALREADY_HANDLED -> Unit
                 }
             } finally {
+                if (activeAlertEndTimeMs == expectedEndTimeMs) {
+                    activeAlertEndTimeMs = null
+                }
                 releaseAlertWakeLock()
             }
         }

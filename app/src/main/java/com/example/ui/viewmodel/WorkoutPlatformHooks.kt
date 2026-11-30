@@ -19,9 +19,8 @@ interface WorkoutPlatformHooks {
     fun triggerRestCompleteVibration()
     suspend fun playRestCompleteSound(
         restSound: RestSound,
-        customSoundUri: String? = null,
         isTestPreview: Boolean = false
-    ): String
+    ): Boolean
     fun startOrSyncWorkoutService()
     fun stopWorkoutService()
     fun cancelRestDoneNotification()
@@ -49,12 +48,10 @@ class AndroidWorkoutPlatformHooks(
 
     override suspend fun playRestCompleteSound(
         restSound: RestSound,
-        customSoundUri: String?,
         isTestPreview: Boolean
-    ): String = FeedbackUtils.playRestCompleteSound(
+    ): Boolean = FeedbackUtils.playRestCompleteSound(
         context = application,
         restSound = restSound,
-        customSoundUri = customSoundUri,
         isTestPreview = isTestPreview
     )
 

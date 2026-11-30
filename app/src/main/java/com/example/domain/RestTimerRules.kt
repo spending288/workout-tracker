@@ -31,6 +31,7 @@ object RestTimerRules {
     const val SERVICE_STARTUP_GRACE_MS = 5_000L
     const val WAKE_LOCK_BUFFER_MS = 10_000L
     const val ALERT_WAKE_LOCK_TIMEOUT_MS = 3_000L
+    const val COUNTDOWN_PRE_WARM_MS = 250L
     const val MAX_REST_DURATION_SEC = 600
     const val MAX_WAKE_LOCK_TIMEOUT_MS = MAX_REST_DURATION_SEC * 1000L + WAKE_LOCK_BUFFER_MS
     const val CHIME_SAMPLE_RATE = 48_000
@@ -317,6 +318,14 @@ object RestTimerRules {
     }
 
     /**
+     * Timestamp at which to wake up and pre-warm the AudioTrack (allocate, write PCM, request
+     * audio focus) so that `audioTrack.play()` fires right at [firstBeepAtMs] without cold-start
+     * audio pipeline jitter.
+     */
+    fun countdownPreWarmTimeMs(firstBeepAtMs: Long, nowMs: Long): Long =
+        (firstBeepAtMs - COUNTDOWN_PRE_WARM_MS).coerceAtLeast(nowMs)
+
+    /**
      * Synthesizes a crisp ~120 ms countdown beep (A5, 880 Hz + light 2nd harmonic) normalized to
      * 0.80 of full scale — the same loudness as [synthesizeRestChimePcm].
      */
@@ -384,6 +393,26 @@ object RestTimerRules {
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
+    }
+
+    /**
+     * Composes [beepCount] countdown beeps (1..3) spaced at exact 1.000 s sample intervals into a
+     * single PCM buffer so the 3-2-1 rhythm is sample-accurate with no per-beep AudioTrack or
+     * audio-focus startup jitter.
+     */
+    fun synthesizeCountdownBeepsPcm(
+        beepCount: Int,
+        sampleRate: Int = CHIME_SAMPLE_RATE
+    ): ShortArray {
+        val count = beepCount.coerceIn(0, 3)
+        if (count == 0) return ShortArray(0)
+        val beep = synthesizeCountdownBeepPcm(sampleRate)
+        val totalSamples = (count - 1) * sampleRate + beep.size
+        val out = ShortArray(totalSamples)
+        for (step in 0 until count) {
+            beep.copyInto(out, destinationOffset = step * sampleRate)
+        }
+        return out
     }
 
     /**

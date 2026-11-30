@@ -12,9 +12,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
+import com.example.data.model.RestSound
 import com.example.domain.RecordDecodeRules
 import com.example.domain.RestCompletionOutcome
 import com.example.domain.RestTimerRules
+import com.example.ui.util.FeedbackUtils
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 private val Context.repDayDataStore: DataStore<Preferences> by preferencesDataStore(name = "repday_prefs")
 
@@ -91,7 +94,7 @@ class RepDayDataStore(
                 }
             )
             markKeyUnreadable(KEY_SETTINGS_TAG, err != null)
-            decoded ?: AppSettings()
+            decoded?.normalized() ?: AppSettings()
         }
     }.flowOn(Dispatchers.Default)
 
@@ -176,8 +179,26 @@ class RepDayDataStore(
         }
     }
 
+    suspend fun migrateLegacySettingsIfNeeded() {
+        withContext(Dispatchers.IO) {
+            FeedbackUtils.deleteLegacyCustomRestSound(context)
+        }
+        val raw = context.repDayDataStore.data.first()[Keys.SETTINGS_JSON] ?: return
+        val (decoded, err) = RecordDecodeRules.decodeSingle(
+            source = "datastore",
+            recordId = KEY_SETTINGS_TAG,
+            rawJson = raw,
+            decode = { settingsAdapter.fromJson(it) }
+        )
+        if (err == null && decoded != null &&
+            (decoded.restSound == RestSound.CUSTOM || raw.contains("customRestSound"))
+        ) {
+            saveSettings(decoded.normalized())
+        }
+    }
+
     suspend fun saveSettings(settings: AppSettings) {
-        val json = settingsAdapter.toJson(settings)
+        val json = settingsAdapter.toJson(settings.normalized())
         context.repDayDataStore.edit { prefs ->
             val existing = prefs[Keys.SETTINGS_JSON]
             if (!existing.isNullOrBlank() && prefs[Keys.SETTINGS_CORRUPT_BACKUP_JSON].isNullOrBlank()) {

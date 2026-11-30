@@ -152,6 +152,7 @@ class RepDayRepository(
             dataStore.markSeeded()
         }
         dataStore.backupCorruptEntriesIfNeeded()
+        dataStore.migrateLegacySettingsIfNeeded()
         backfillCustomExercises()
     }
 

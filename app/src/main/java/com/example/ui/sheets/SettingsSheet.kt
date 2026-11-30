@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Upload
@@ -140,7 +139,6 @@ fun SettingsSheet(
     onSetAutoBackupEnabled: (Boolean) -> Unit = {},
     onBackupNow: () -> Unit = {},
     onPlayTestSound: () -> Unit = {},
-    onChooseCustomRestSound: () -> Unit = {},
     toastMessage: String? = null
 ) {
     val colors = LocalRepDayColors.current
@@ -629,11 +627,9 @@ fun SettingsSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Rest Complete Sound", style = MaterialTheme.typography.titleSmall, color = colors.text)
                                 val soundSubtitle = when {
-                                    !settings.soundEnabled -> "Muted · Silent countdown"
-                                    settings.restSound == RestSound.CHIME -> "On · Three-tone chime at 0:00"
-                                    settings.restSound == RestSound.COUNTDOWN -> "On · 3-2-1 beeps and final tone at 0:00"
-                                    !settings.customRestSoundName.isNullOrBlank() -> "On · ${settings.customRestSoundName}"
-                                    else -> "On · Choose your own sound file below"
+                                    !settings.soundEnabled -> "Muted"
+                                    settings.restSound.normalized() == RestSound.COUNTDOWN -> "On · Countdown"
+                                    else -> "On · Chime"
                                 }
                                 Text(
                                     text = soundSubtitle,
@@ -652,7 +648,7 @@ fun SettingsSheet(
                             )
                         }
 
-                        // Sound style selector: Chime / Countdown / Your own sound
+                        // Sound style selector: Chime / Countdown
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -662,8 +658,8 @@ fun SettingsSheet(
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            RestSound.entries.forEach { option ->
-                                val selected = settings.restSound == option
+                            RestSound.selectableEntries.forEach { option ->
+                                val selected = settings.restSound.normalized() == option
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -685,47 +681,7 @@ fun SettingsSheet(
                                         ),
                                         color = if (selected) colors.accentFg else colors.textSecondary,
                                         textAlign = TextAlign.Center,
-                                        maxLines = 2
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(visible = settings.restSound == RestSound.CUSTOM) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = settings.customRestSoundName?.let { "File: $it" }
-                                        ?: "No sound file chosen yet",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (settings.customRestSoundName != null) colors.text else colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedButton(
-                                    onClick = onChooseCustomRestSound,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, colors.accent),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("setting_choose_custom_sound_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MusicNote,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (settings.customRestSoundUri != null) "Change" else "Choose sound",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.text
+                                        maxLines = 1
                                     )
                                 }
                             }

@@ -3,9 +3,12 @@ package com.example
 import com.example.data.model.ActiveExercise
 import com.example.data.model.ActiveWorkout
 import com.example.data.model.AppSettings
+import com.example.data.model.LoadType
 import com.example.data.model.RestSound
 import com.example.data.model.WorkoutSet
+import com.example.domain.BackupValidationResult
 import com.example.domain.NextSetHint
+import com.example.domain.RepDayBackupRules
 import com.example.domain.RepDayRules
 import com.example.domain.RestCompletionOutcome
 import com.example.domain.RestTimerRules
@@ -213,7 +216,78 @@ class RestTimerRulesTest {
         assertTrue(parsed.keepScreenOnDuringWorkout)
         assertFalse(parsed.screenOnPromptShown)
         assertEquals(RestSound.CHIME, parsed.restSound)
-        assertNull(parsed.customRestSoundUri)
+    }
+
+    @Test
+    fun appSettingsCustomRestSoundJson_convertsToChimeAndPreservesOtherSettings() {
+        val moshi = Moshi.Builder().build()
+        val adapter = moshi.adapter(AppSettings::class.java)
+        val legacyCustomJson = """
+            {
+                "unit": "KG",
+                "defaultRestSeconds": 120,
+                "soundEnabled": true,
+                "restSound": "CUSTOM",
+                "customRestSoundUri": "file:///data/user/0/com.aistudio.repday.k7m4vz/files/rest_sound",
+                "customRestSoundName": "gym_bell.mp3",
+                "bodyWeightKg": 82.5,
+                "exerciseLoadTypes": {
+                    "pull up": "BODYWEIGHT",
+                    "assisted dip": "ASSISTED"
+                },
+                "autoBackupEnabled": true,
+                "autoBackupFolderUri": "content://com.android.externalstorage.documents/tree/primary%3ARepDayBackups"
+            }
+        """.trimIndent()
+
+        val decoded = adapter.fromJson(legacyCustomJson)
+        assertNotNull(decoded)
+        val normalized = decoded!!.normalized()
+
+        assertEquals(RestSound.CHIME, normalized.restSound)
+        assertEquals(120, normalized.defaultRestSeconds)
+        assertEquals(82.5, normalized.bodyWeightKg!!, 1e-6)
+        assertEquals(
+            mapOf("pull up" to LoadType.BODYWEIGHT, "assisted dip" to LoadType.ASSISTED),
+            normalized.exerciseLoadTypes
+        )
+        assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3ARepDayBackups",
+            normalized.autoBackupFolderUri
+        )
+        assertTrue(normalized.autoBackupEnabled)
+
+        val reencoded = adapter.toJson(normalized)
+        assertTrue(reencoded.contains("\"restSound\":\"CHIME\""))
+        assertFalse(reencoded.contains("CUSTOM"))
+        assertFalse(reencoded.contains("customRestSound"))
+
+        // Backups containing "restSound":"CUSTOM" and removed fields also load and normalize to CHIME
+        val backupJson = """
+            {
+                "formatVersion": 1,
+                "exportedAt": "2026-01-01T00:00:00Z",
+                "app": "RepDay",
+                "routines": [],
+                "plans": [],
+                "history": [],
+                "customExercises": [],
+                "settings": $legacyCustomJson
+            }
+        """.trimIndent()
+        val validation = RepDayBackupRules.parseAndValidateBackupJson(backupJson)
+        assertTrue(validation is BackupValidationResult.Valid)
+        val valid = validation as BackupValidationResult.Valid
+        assertEquals(RestSound.CHIME, valid.backup.settings.restSound)
+        assertEquals(82.5, valid.backup.settings.bodyWeightKg!!, 1e-6)
+        assertEquals(
+            mapOf("pull up" to LoadType.BODYWEIGHT, "assisted dip" to LoadType.ASSISTED),
+            valid.backup.settings.exerciseLoadTypes
+        )
+        assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3ARepDayBackups",
+            valid.backup.settings.autoBackupFolderUri
+        )
     }
 
     @Test
@@ -423,5 +497,23 @@ class RestTimerRulesTest {
         assertEquals(3 * sr + finalTone.size, preview.size)
         val previewPeak = preview.maxOf { abs(it.toInt()) }
         assertTrue("Expected preview peak near $expectedPeak, was $previewPeak", abs(previewPeak - expectedPeak) <= 10)
+
+        // Single-buffer 3-2-1 beeps have exact 1.000 s spacing and silence between beeps
+        val threeBeeps = RestTimerRules.synthesizeCountdownBeepsPcm(3, sr)
+        assertEquals(2 * sr + beep.size, threeBeeps.size)
+        assertTrue(threeBeeps.slice(0 until beep.size).maxOf { abs(it.toInt()) } >= expectedPeak - 10)
+        assertEquals(0, threeBeeps.slice((0.20 * sr).toInt() until (0.90 * sr).toInt()).maxOf { abs(it.toInt()) })
+        assertTrue(threeBeeps.slice(sr until sr + beep.size).maxOf { abs(it.toInt()) } >= expectedPeak - 10)
+        assertEquals(0, threeBeeps.slice((1.20 * sr).toInt() until (1.90 * sr).toInt()).maxOf { abs(it.toInt()) })
+        assertTrue(threeBeeps.slice(2 * sr until 2 * sr + beep.size).maxOf { abs(it.toInt()) } >= expectedPeak - 10)
+
+        assertEquals(sr + beep.size, RestTimerRules.synthesizeCountdownBeepsPcm(2, sr).size)
+        assertEquals(beep.size, RestTimerRules.synthesizeCountdownBeepsPcm(1, sr).size)
+        assertEquals(0, RestTimerRules.synthesizeCountdownBeepsPcm(0, sr).size)
+
+        // Pre-warm wakes up 250 ms before the first beep, clamped to nowMs
+        val now = 10_000L
+        assertEquals(15_750L, RestTimerRules.countdownPreWarmTimeMs(firstBeepAtMs = 16_000L, nowMs = now))
+        assertEquals(now, RestTimerRules.countdownPreWarmTimeMs(firstBeepAtMs = 10_100L, nowMs = now))
     }
 }
